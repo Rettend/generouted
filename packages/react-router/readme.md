@@ -30,6 +30,16 @@ import generouted from '@generouted/react-router/plugin'
 export default defineConfig({ plugins: [react(), generouted()] })
 ```
 
+#### Customizing the pages directory
+
+Override the default `src/pages` convention by passing a `pages` option. You can provide either a single path or an array (the first entry is used by the runtime; all entries are scanned for code generation).
+
+```ts
+export default defineConfig({
+  plugins: [react(), generouted({ pages: 'src/routes' })],
+})
+```
+
 ### Usage
 
 ```tsx

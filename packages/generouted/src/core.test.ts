@@ -1,6 +1,6 @@
 import { expect, test } from 'vitest'
 
-import { generateModalRoutes, generatePreservedRoutes, generateRegularRoutes } from './core'
+import { createPatterns, generateModalRoutes, generatePreservedRoutes, generateRegularRoutes } from './core'
 
 test('modal routes generation', () => {
   const modules = {
@@ -101,4 +101,16 @@ test('regular routes generation', () => {
     { path: 'content', id: 'content' },
     { path: '/', id: 'index' },
   ])
+})
+
+test('supports custom pages directory', () => {
+  const patterns = createPatterns('src/routes')
+
+  expect(generatePreservedRoutes({ '/src/routes/_app.tsx': {} }, patterns)).toHaveProperty('_app')
+
+  expect(generateRegularRoutes({ '/src/routes/index.tsx': {} }, () => ({}), patterns)).toStrictEqual([
+    { path: '/', id: 'index' },
+  ])
+
+  expect(generateModalRoutes({ '/src/routes/+info.tsx': {} }, patterns)).toHaveProperty('/info')
 })

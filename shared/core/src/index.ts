@@ -1,14 +1,50 @@
 import { readFileSync } from 'fs'
 
-export const patterns = {
-  route: [/^.*\/src\/pages\/|^\/pages\/|\.(jsx|tsx|mdx)$/g, ''],
-  splat: [/\[\.{3}\w+\]/g, '*'],
-  param: [/\[([^\]]+)\]/g, ':$1'],
-  slash: [/^index$|\./g, '/'],
-  optional: [/^-(:?[\w-]+|\*)/, '$1?'],
-} as Record<string, [RegExp, string]>
+const DEFAULT_PAGES_DIR = 'src/pages'
+const DEFAULT_EXTENSIONS = '(jsx|tsx|mdx)'
 
-const getRouteId = (path: string) => path.replace(...patterns.route).replace(/\W/g, '')
+type PatternTuple = [RegExp, string]
+type PatternKeys = 'route' | 'splat' | 'param' | 'slash' | 'optional'
+export type Patterns = Record<PatternKeys, PatternTuple>
+
+const escapeRegExp = (value: string) => value.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')
+const toArray = <T>(value: T | T[]) => (Array.isArray(value) ? value : [value])
+const isAbsolute = (value: string) => /^([A-Za-z]:|\/)/.test(value)
+
+const normalizeDir = (dir: string) => {
+  const normalized = dir.replace(/\\/g, '/').replace(/\/+$/g, '')
+  if (!normalized) return ''
+  if (isAbsolute(normalized)) return normalized
+  return normalized.replace(/^\.\//, '').replace(/^\/+/g, '')
+}
+
+export const normalizePagesDirs = (pages: string | string[]) => {
+  const dirs = toArray(pages)
+    .map(normalizeDir)
+    .filter((dir): dir is string => Boolean(dir))
+
+  return dirs.length ? dirs : [DEFAULT_PAGES_DIR]
+}
+
+const createRoutePattern = (dirs: string[]) => {
+  const prefix = dirs.map(escapeRegExp).join('|') || escapeRegExp(DEFAULT_PAGES_DIR)
+  return new RegExp(`^.*(?:${prefix})\\/|^(?:${prefix})\\/|\\.${DEFAULT_EXTENSIONS}$`, 'g')
+}
+
+export const createPatterns = (pages: string | string[] = DEFAULT_PAGES_DIR): Patterns => {
+  const dirs = normalizePagesDirs(pages)
+  return {
+    route: [createRoutePattern(dirs), ''],
+    splat: [/\[\.{3}\w+\]/g, '*'],
+    param: [/\[([^\]]+)\]/g, ':$1'],
+    slash: [/^index$|\./g, '/'],
+    optional: [/^-(:?[\w-]+|\*)/, '$1?'],
+  }
+}
+
+export const patterns = createPatterns()
+
+const getRouteId = (path: string, patterns: Patterns) => path.replace(...patterns.route).replace(/\W/g, '')
 
 const getRouteExports = (content: string) => ({
   default: /^export\s+default\s/gm.test(content),
@@ -20,23 +56,23 @@ const getRouteExports = (content: string) => ({
 
 type BaseRoute = { id?: string; path?: string; children?: BaseRoute[] } & Record<string, any>
 type Exports = Record<string, ReturnType<typeof getRouteExports>>
-type Patterns = typeof patterns
 
 export const getRoutes = <T extends BaseRoute>(
   files: string[],
   buildRoute: (key: string, exports: Exports[string], id?: string) => T,
-  patterns: Patterns,
+  providedPatterns: Patterns = patterns,
 ) => {
+  const currentPatterns = providedPatterns
   const filteredRoutes = files
     .filter((key) => !key.includes('/_') || /(_app|_layout)\.(jsx|tsx)$/.test(key))
     .sort((a, b) => a.localeCompare(b))
 
-  const ids = filteredRoutes.map((route) => getRouteId(route))
+  const ids = filteredRoutes.map((route) => getRouteId(route, currentPatterns))
   const exports: Record<string, ReturnType<typeof getRouteExports>> = {}
 
   const routes = filteredRoutes.reduce<T[]>((routes, key) => {
     const content = readFileSync(key, { encoding: 'utf-8' })
-    const id = getRouteId(key)
+    const id = getRouteId(key, currentPatterns)
 
     exports[id] = getRouteExports(content)
 
@@ -45,14 +81,14 @@ export const getRoutes = <T extends BaseRoute>(
 
     const route = buildRoute(key, exports[id], id)
     const segments = key
-      .replace(...patterns.route)
-      .replace(...patterns.splat)
-      .replace(...patterns.param)
+      .replace(...currentPatterns.route)
+      .replace(...currentPatterns.splat)
+      .replace(...currentPatterns.param)
       .split('/')
       .filter(Boolean)
 
     segments.reduce((parent, segment, index) => {
-      const path = segment.replace(...patterns.slash).replace(...patterns.optional)
+      const path = segment.replace(...currentPatterns.slash).replace(...currentPatterns.optional)
       const root = index === 0
       const leaf = index === segments.length - 1 && segments.length > 1
       const node = !root && !leaf
@@ -70,7 +106,7 @@ export const getRoutes = <T extends BaseRoute>(
 
       if (root || node) {
         const current = root ? routes : parent.children
-        const _id = getRouteId(segments.slice(0, index + 1).join(''))
+        const _id = getRouteId(segments.slice(0, index + 1).join(''), currentPatterns)
         const found = current?.find((route) => route.path === path || route.id === _id)
         const pid = parent?.id || 'root'
         const props = group ? {} : { path }

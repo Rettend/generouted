@@ -1,20 +1,64 @@
+import path from 'path'
 import { writeFileSync } from 'fs'
 import fg from 'fast-glob'
 
-import { patterns as corePatterns, getRoutes } from '@generouted/core'
+import { createPatterns, getRoutes, normalizePagesDirs, Patterns } from '@generouted/core'
 
 import { format } from './format'
 import { Options } from './options'
 import { template } from './template'
 
-const patterns = Object.assign(corePatterns, {
-  param: [/\[([^\]]+)\]/g, '$$$1'],
-  optional: [/^-(\$?[\w-]+)/, '$1?'],
-}) as Record<string, [RegExp, string]>
+const extensions = '{jsx,tsx}'
 
-const generateRoutes = async () => {
-  const source = ['./src/pages/**/[\\w[-]*.{jsx,tsx}']
-  const files = await fg(source, { onlyFiles: true })
+const createPatternMap = (pages: string | string[]): Patterns => {
+  const base = createPatterns(pages)
+  return {
+    ...base,
+    param: [/\[([^\]]+)\]/g, '$$$1'],
+    optional: [/^-(\$?[\w-]+)/, '$1?'],
+  }
+}
+
+const toGlobBase = (dir: string) => {
+  const normalized = dir.replace(/\\/g, '/').replace(/\/+$/g, '')
+  if (!normalized) return './src/pages'
+  if (/^(?:[A-Za-z]:|\/)/.test(normalized)) return normalized
+  return normalized.startsWith('./') || normalized.startsWith('../') ? normalized : `./${normalized}`
+}
+
+const resolveSourceGlobs = (dirs: string[]) => {
+  return dirs.map((dir) => `${toGlobBase(dir)}/**/[\\w[-]*.${extensions}`)
+}
+
+const toImportBase = (relativePath: string) => {
+  const normalized = relativePath.replace(/\\/g, '/').replace(/\/+$/g, '')
+  if (!normalized || normalized === '.') return '.'
+  if (normalized.startsWith('./') || normalized.startsWith('../')) return normalized
+  if (normalized.startsWith('/')) return `.${normalized}`
+  return `./${normalized}`
+}
+
+const generateRoutes = async (options: Options) => {
+  const pages = normalizePagesDirs(options.pages)
+  const files = await fg(resolveSourceGlobs(pages), { onlyFiles: true })
+  const patterns = createPatternMap(options.pages)
+
+  const outputDir = path.posix.join('src', path.posix.dirname(options.output))
+  const pageMeta = pages.map((dir) => {
+    const normalized = dir.replace(/\\/g, '/').replace(/\/+$/g, '')
+    const prefix = `${normalized}/`
+    const relative = path.posix.relative(outputDir, normalized) || '.'
+    const importBase = toImportBase(relative)
+    return { dir: normalized, prefix, importBase }
+  })
+
+  const resolveModuleBase = (key: string) => {
+    const normalized = key.replace(/\\/g, '/').replace(/\/+$/g, '')
+    const match = pageMeta.find(({ prefix, dir }) => normalized.startsWith(prefix) || normalized === dir)
+    return match?.importBase ?? pageMeta[0]?.importBase ?? './pages'
+  }
+
+  const toRouteId = (filePath: string) => filePath.replace(...patterns.route).replace(/\W/g, '')
 
   const imports: string[] = []
   const modules: string[] = []
@@ -24,7 +68,9 @@ const generateRoutes = async () => {
     (key, exports, _id = '') => {
       const { loader, action, pending, catch_ } = exports
       const file = key.replace(...patterns.route)
-      const module = `import('./pages/${file}')`
+      const base = resolveModuleBase(key)
+      const modulePath = base === '.' ? `./${file}` : `${base}/${file}`
+      const module = `import('${modulePath}')`
       const path = file
         .replace(...patterns.splat)
         .replace(...patterns.param)
@@ -49,15 +95,35 @@ const generateRoutes = async () => {
     patterns,
   )
 
+  const preservedFiles = new Map(
+    files
+      .map((file) => {
+        const id = toRouteId(file)
+        return ['_app', '404'].includes(id) ? [id, file] : null
+      })
+      .filter((entry): entry is ['_app' | '404', string] => Boolean(entry)),
+  )
+
+  const resolvePreservedImport = (id: '_app' | '404') => {
+    const file = preservedFiles.get(id)
+    if (!file) return null
+    const base = resolveModuleBase(file)
+    const name = file.replace(...patterns.route)
+    const modulePath = base === '.' ? `./${name}` : `${base}/${name}`
+    return modulePath
+  }
+
   if (preserved._app && exports['_app'].default) {
-    imports.push(`import App from './pages/_app'`)
+    const modulePath = resolvePreservedImport('_app') ?? `${pageMeta[0]?.importBase ?? './pages'}/_app`
+    imports.push(`import App from '${modulePath}'`)
     modules.push(`const root = createRootRoute({ component: App || Outlet })`)
   } else {
     modules.push(`const root = createRootRoute({ component: Outlet })`)
   }
 
   if (preserved._404 && exports['404'].default) {
-    imports.push(`import NoMatch from './pages/404'`)
+    const modulePath = resolvePreservedImport('404') ?? `${pageMeta[0]?.importBase ?? './pages'}/404`
+    imports.push(`import NoMatch from '${modulePath}'`)
     modules.push(`const _404 = createRoute({ getParentRoute: () => root, path: '*', component: NoMatch || Fragment })`)
   } else {
     modules.push(`const _404 = createRoute({ getParentRoute: () => root, path: '*', component:  Fragment })`)
@@ -101,7 +167,7 @@ let latestContent = ''
 
 export const generate = async (options: Options) => {
   const start = Date.now()
-  const { content, count } = await generateRoutes()
+  const { content, count } = await generateRoutes(options)
   console.log(`${new Date().toLocaleTimeString()} [generouted] ${count} routes in ${Date.now() - start} ms`)
 
   if (latestContent === content) return

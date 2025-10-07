@@ -1,17 +1,59 @@
-export const patterns = {
-  route: [/^.*\/src\/pages\/|\.(jsx|tsx|mdx)$/g, ''],
-  splat: [/\[\.{3}\w+\]/g, '*'],
-  param: [/\[([^\]]+)\]/g, ':$1'],
-  slash: [/^index$|\./g, '/'],
-  optional: [/^-(:?[\w-]+|\*)/, '$1?'],
-} as const
+const DEFAULT_PAGES_DIR = 'src/pages'
+const DEFAULT_EXTENSIONS = '(jsx|tsx|mdx)'
+
+type PatternTuple = [RegExp, string]
+type PatternKeys = 'route' | 'splat' | 'param' | 'slash' | 'optional'
+type Patterns = Record<PatternKeys, PatternTuple>
+
+const escapeRegExp = (value: string) => value.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')
+const toArray = <T>(value: T | T[]) => (Array.isArray(value) ? value : [value])
+const isAbsolute = (value: string) => /^([A-Za-z]:|\/)/.test(value)
+
+const normalizeDir = (dir: string) => {
+  const normalized = dir.replace(/\\/g, '/').replace(/\/+$/g, '')
+  if (!normalized) return ''
+  if (isAbsolute(normalized)) return normalized
+  return normalized.replace(/^\.\//, '').replace(/^\/+/g, '')
+}
+
+const normalizePages = (pages: string | string[]) => {
+  const dirs = toArray(pages)
+    .map(normalizeDir)
+    .filter((dir): dir is string => Boolean(dir))
+
+  return dirs.length ? dirs : [DEFAULT_PAGES_DIR]
+}
+
+const createRoutePattern = (dirs: string[]) => {
+  const prefix = dirs.map(escapeRegExp).join('|') || escapeRegExp(DEFAULT_PAGES_DIR)
+  return new RegExp(`^.*(?:${prefix})\\/|^(?:${prefix})\\/|\\.${DEFAULT_EXTENSIONS}$`, 'g')
+}
+
+export const createPatterns = (pages: string | string[] = DEFAULT_PAGES_DIR): Patterns => {
+  const dirs = normalizePages(pages)
+  return {
+    route: [createRoutePattern(dirs), ''],
+    splat: [/\[\.{3}\w+\]/g, '*'],
+    param: [/\[([^\]]+)\]/g, ':$1'],
+    slash: [/^index$|\./g, '/'],
+    optional: [/^-(:?[\w-]+|\*)/, '$1?'],
+  }
+}
+
+const runtimePages = /*GENEROUTED_PAGES*/ ['src/pages'] as readonly string[]
+const pagesConfig: string | string[] = runtimePages.length === 1 ? runtimePages[0] : Array.from(runtimePages)
+
+export const patterns = createPatterns(pagesConfig)
 
 type PreservedKey = '_app' | '404'
 type BaseRoute = { id?: string; path?: string; children?: BaseRoute[] } & Record<string, any>
 
-export const generatePreservedRoutes = <T>(files: Record<string, T | any>): Partial<Record<PreservedKey, T>> => {
+export const generatePreservedRoutes = <T>(
+  files: Record<string, T | any>,
+  patternMap: Patterns = patterns,
+): Partial<Record<PreservedKey, T>> => {
   return Object.keys(files).reduce((routes, key) => {
-    const path = key.replace(...patterns.route)
+    const path = key.replace(...patternMap.route)
     return { ...routes, [path]: files[key] }
   }, {})
 }
@@ -19,21 +61,22 @@ export const generatePreservedRoutes = <T>(files: Record<string, T | any>): Part
 export const generateRegularRoutes = <T extends BaseRoute, M>(
   files: Record<string, any>,
   buildRoute: (module: M, key: string) => T,
+  patternMap: Patterns = patterns,
 ) => {
   const filteredRoutes = Object.keys(files).filter((key) => !key.includes('/_') || /_layout\.(jsx|tsx)$/.test(key))
   return filteredRoutes.reduce<T[]>((routes, key) => {
     const module = files[key]
-    const route = { id: key.replace(...patterns.route), ...buildRoute(module, key) }
+    const route = { id: key.replace(...patternMap.route), ...buildRoute(module, key) }
 
     const segments = key
-      .replace(...patterns.route)
-      .replace(...patterns.splat)
-      .replace(...patterns.param)
+      .replace(...patternMap.route)
+      .replace(...patternMap.splat)
+      .replace(...patternMap.param)
       .split('/')
       .filter(Boolean)
 
     segments.reduce((parent, segment, index) => {
-      const path = segment.replace(...patterns.slash).replace(...patterns.optional)
+      const path = segment.replace(...patternMap.slash).replace(...patternMap.optional)
       const root = index === 0
       const leaf = index === segments.length - 1 && segments.length > 1
       const node = !root && !leaf
@@ -73,10 +116,13 @@ export const generateRegularRoutes = <T extends BaseRoute, M>(
   }, [])
 }
 
-export const generateModalRoutes = <T>(files: Record<string, T | any>): Record<string, T> => {
+export const generateModalRoutes = <T>(
+  files: Record<string, T | any>,
+  patternMap: Patterns = patterns,
+): Record<string, T> => {
   return Object.keys(files).reduce((modals, key) => {
     const path = key
-      .replace(...patterns.route)
+      .replace(...patternMap.route)
       .replace(/\+|\([\w-]+\)\//g, '')
       .replace(/(\/)?index/g, '')
       .replace(/\./g, '/')

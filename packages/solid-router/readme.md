@@ -30,6 +30,16 @@ import generouted from '@generouted/solid-router/plugin'
 export default defineConfig({ plugins: [solid(), generouted()] })
 ```
 
+#### Customizing the pages directory
+
+You can override the default `src/pages` convention (pass a string or array; the first entry is used at runtime while all are scanned during generation):
+
+```ts
+export default defineConfig({
+  plugins: [solid(), generouted({ pages: 'src/routes' })],
+})
+```
+
 ### Usage
 
 ```tsx

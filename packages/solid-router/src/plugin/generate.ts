@@ -3,15 +3,18 @@ import fs from 'fs'
 import path from 'path'
 
 import { createLogger } from 'vite'
-import { patterns } from '@generouted/core'
+import { createPatterns } from '@generouted/core'
 import fg from 'fast-glob'
 
-import { Options } from './options'
+import { createSourceGlobs, Options } from './options'
 import { template } from './template'
 
 const generateRouteTypes = async (options: Options) => {
-  const files = await fg(options.source.routes || './src/pages/**/[\\w[-]*.{jsx,tsx,mdx}', { onlyFiles: true })
-  const modal = await fg(options.source.modals || './src/pages/**/[+]*.{jsx,tsx,mdx}', { onlyFiles: true })
+  const fallback = createSourceGlobs(options.pages)
+  const files = await fg(options.source.routes || fallback.routes, { onlyFiles: true })
+  const modal = await fg(options.source.modals || fallback.modals, { onlyFiles: true })
+
+  const patterns = createPatterns(options.pages)
 
   const filtered = files.filter((key) => !key.includes('/_') && !key.includes('/404'))
   const params: string[] = []

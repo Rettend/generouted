@@ -38,6 +38,16 @@ import generouted from '@generouted/tanstack-react-router'
 export default defineConfig({ plugins: [react(), generouted()] })
 ```
 
+#### Customizing the pages directory
+
+Accepts a string or array (all directories are scanned, while the first one is used when generating lazy imports):
+
+```ts
+export default defineConfig({
+  plugins: [react(), generouted({ pages: 'src/routes' })],
+})
+```
+
 ### Usage
 
 ```tsx

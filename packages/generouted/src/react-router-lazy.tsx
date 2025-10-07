@@ -2,7 +2,7 @@ import { Fragment, JSX, Suspense } from 'react'
 import { createBrowserRouter, Outlet, RouterProvider, useLocation } from 'react-router'
 import type { ActionFunction, RouteObject, LoaderFunction } from 'react-router'
 
-import { generateModalRoutes, generatePreservedRoutes, generateRegularRoutes } from './core'
+import { generateModalRoutes, generatePreservedRoutes, generateRegularRoutes, patterns } from './core'
 
 type Element = () => JSX.Element
 type Module = { default: Element; Loader?: LoaderFunction; Action?: ActionFunction; Catch?: Element; Pending?: Element }
@@ -18,7 +18,8 @@ const preservedRoutes = generatePreservedRoutes<Omit<Module, 'Action'>>(PRESERVE
 const modalRoutes = generateModalRoutes<Element>(MODALS)
 
 const regularRoutes = generateRegularRoutes<RouteObject, () => Promise<Partial<Module>>>(ROUTES, (module, key) => {
-  const index = /index\.(jsx|tsx|mdx)$/.test(key) && !key.includes('pages/index') ? { index: true } : {}
+  const relative = key.replace(...patterns.route)
+  const index = /\/index\.(jsx|tsx|mdx)$/.test(key) && relative.includes('/') ? { index: true } : {}
 
   return {
     ...index,
